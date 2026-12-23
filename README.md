@@ -10,10 +10,15 @@ of yourself (front, left, back, right), and AsoFit:
 2. An agent analyzes the images in your browser — cloth palette, skin tone,
    hair, body proportions, hem and sleeve read — using pixel analysis on
    canvas. No hosted LLM is claimed or used for this step.
-3. Constructs a parametric SVG model of you wearing the cloth, with a pattern
-   generated from your fabric colours. Drag to rotate a full 360 degrees;
-   width, face/back details, arm swing and shading interpolate with the
-   angle. Auto-rotate and zoom included.
+3. Constructs an SVG model that looks like you: your actual silhouette is
+   traced from each photo (border-colour background segmentation, contour
+   tracing, smoothing), filled with your photo, your real face and hair
+   mapped on top, and the garment region textured with real cloth cropped
+   from your upload. Drag to rotate a full 360 degrees — traced angle
+   layers crossfade and narrow with shifting shading. Auto-rotate and zoom
+   included. If no clean silhouette can be traced (busy background), it
+   falls back to a measured parametric model and says so on screen.
+   Plain-background, full-length photos trace best.
 4. Photo turntable of the dressed views as a secondary tab, plus an optional
    photoreal GLB attempt (Hunyuan3D free GPU first, Tripo backup) that never
    blocks the SVG model.

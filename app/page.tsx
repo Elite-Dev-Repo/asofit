@@ -3,11 +3,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { VIEWS, View } from "@/lib/views";
 import { ModelViewer, Turntable } from "@/components/Viewer";
 import { SvgModel } from "@/components/SvgModel";
+import { LikenessModel } from "@/components/LikenessModel";
 import { analyze, Analysis } from "@/lib/analyze";
 
 type Phase = "idle" | "tryon" | "dressed" | "agent" | "done";
 const HINTS: Record<View, string> = {
-  front: "Required. Full length, facing camera.",
+  front: "Required. Full length, facing camera, plain background.",
   left: "Turn your left side to camera.",
   back: "Back to camera, full length.",
   right: "Turn your right side to camera.",
@@ -95,7 +96,7 @@ export default function Page() {
     setViews(data.views); setTryonDemo(!!data.demo); setPhase("agent");
     document.getElementById("result")?.scrollIntoView({ behavior: "smooth" });
     try {
-      const a = await analyze(clothPreview, previews.front!, data.views.front || clothPreview, !!data.demo,
+      const a = await analyze(clothPreview, previews, data.views, !!data.demo,
         (s) => setAgentLog((l) => [...l, s]));
       setAnalysis(a); setPhase("done"); setTab("svg");
       setTimeout(() => document.getElementById("model")?.scrollIntoView({ behavior: "smooth" }), 150);
@@ -199,10 +200,12 @@ export default function Page() {
           </div>
           {tab === "svg" ? (
             <div className="modelgrid">
-              <SvgModel a={analysis} />
+              {analysis.likeness ? <LikenessModel a={analysis} /> : <SvgModel a={analysis} />}
               <aside className="readout">
                 <h3>Agent readout</h3>
-                <p className="note">Pixel analysis in your browser — proportions, colours and garment read from your actual images. No hosted model, nothing uploaded for this step.</p>
+                <p className="note">{analysis.likeness
+                  ? "Your silhouette traced from your photos, your face mapped, real cloth texture sampled — constructed in your browser. No hosted model, nothing uploaded for this step."
+                  : "Could not trace a clean silhouette from those photos, so this is the measured model. Plain-background, full-length photos trace best."}</p>
                 <div className="swatches">
                   {analysis.palette.map((c) => <span key={c} title={c} style={{ background: c }} />)}
                 </div>

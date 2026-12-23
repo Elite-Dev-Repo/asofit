@@ -2,7 +2,12 @@
 // pixels of the cloth photo, the person's photos and the dressed views,
 // then hands measurements to the SVG constructor.
 export type RGB = [number, number, number];
+import { traceView, clothTexture, TracedView } from "./likeness";
 export interface Analysis {
+  traced: TracedView[];
+  clothTexture: string;
+  likeness: boolean;
+  demo: boolean;
   palette: string[];
   skin: string;
   hair: string;
@@ -65,7 +70,9 @@ function medianColor(list: RGB[], fallback: RGB): RGB {
 }
 const isSkin = (c: RGB) => c[0] > 60 && c[0] > c[1] && c[1] >= c[2] - 8 && c[0] - c[2] > 18 && c[0] - c[2] < 130;
 
-export async function analyze(clothSrc: string, personSrc: string, dressedSrc: string, demo: boolean, onStep: (s: string) => void): Promise<Analysis> {
+export async function analyze(clothSrc: string, previews: Partial<Record<string, string>>, dressed: Record<string, string>, demo: boolean, onStep: (s: string) => void): Promise<Analysis> {
+  const personSrc = previews.front!;
+  const dressedSrc = dressed.front || clothSrc;
   const log: string[] = [];
   const step = async (s: string) => { log.push(s); onStep(s); await new Promise((r) => setTimeout(r, 260)); };
 
@@ -125,7 +132,28 @@ export async function analyze(clothSrc: string, personSrc: string, dressedSrc: s
   } else {
     await step("Agent: demo mode — using a long drape with normal sleeves.");
   }
-  await step(`Agent: garment read — ${hem} hem, ${sleeves} sleeves. Constructing your SVG model…`);
-
-  return { palette: pal.map(hex), skin: hex(skin), hair: hex(hair), shoulder, waist, hip, hem, sleeves, log };
+  await step(`Agent: garment read — ${hem} hem, ${sleeves} sleeves.`);
+  await step("Agent: tracing your silhouette from each photo…");
+  const traced: TracedView[] = [];
+  for (const v of ["front", "left", "back", "right"]) {
+    const src = demo ? previews[v] : (dressed[v] || previews[v]);
+    if (!src) continue;
+    try { traced.push(await traceView(v, src, pal)); } catch { /* view skipped */ }
+  }
+  // synthesise missing side/back layers from traced views so rotation is full
+  const have = new Set(traced.filter((t) => t.ok).map((t) => t.view));
+  const front = traced.find((t) => t.view === "front" && t.ok);
+  const back = traced.find((t) => t.view === "back" && t.ok);
+  if (front) {
+    for (const v of ["left", "right"]) if (!have.has(v)) traced.push({ ...front, view: v });
+    if (!have.has("back")) traced.push({ ...front, view: "back", face: undefined });
+  } else if (back) {
+    for (const v of ["left", "right"]) if (!have.has(v)) traced.push({ ...back, view: v });
+  }
+  const likeness = traced.some((t) => t.ok);
+  await step(likeness
+    ? "Agent: silhouette traced, face mapped, real cloth texture sampled. Constructing your model…"
+    : "Agent: could not trace a clean silhouette (busy background?) — using the measured model instead. Plain-background photos trace best.");
+  const texture = await clothTexture(clothSrc).catch(() => "");
+  return { palette: pal.map(hex), skin: hex(skin), hair: hex(hair), shoulder, waist, hip, hem, sleeves, log, traced, clothTexture: texture, likeness, demo };
 }
