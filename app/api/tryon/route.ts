@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { GARMENTS, VIEWS, View } from "@/lib/garments";
+import { VIEWS, View } from "@/lib/views";
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 const API = "https://api.clothsyai.fabricvton.com/api/v1";
@@ -38,8 +38,10 @@ export async function POST(req: NextRequest) {
   const form = await req.formData().catch(() => null);
   if (!form) return NextResponse.json({ error: "Expected multipart form data" }, { status: 400 });
   if (form.get("consent") !== "true") return NextResponse.json({ error: "Consent is required: adult, own photo, agree to processing." }, { status: 400 });
-  const garment = GARMENTS.find((g) => g.id === form.get("garmentId"));
-  if (!garment) return NextResponse.json({ error: "Pick a cloth style first." }, { status: 400 });
+  const cloth = form.get("cloth");
+  if (!(cloth instanceof File) || cloth.size === 0) return NextResponse.json({ error: "Upload your cloth style image first." }, { status: 400 });
+  if (!["image/jpeg", "image/png"].includes(cloth.type)) return NextResponse.json({ error: "Cloth image must be JPEG or PNG." }, { status: 400 });
+  if (cloth.size > 4 * 1024 * 1024) return NextResponse.json({ error: "Cloth image is over 4 MB. Resize it and try again." }, { status: 400 });
   const files: Partial<Record<View, File>> = {};
   for (const v of VIEWS) {
     const f = form.get(v);
@@ -58,19 +60,17 @@ export async function POST(req: NextRequest) {
     // Demo mode: clearly labelled sample dressed views, not the user's try-on.
     await sleep(1200);
     const views: Partial<Record<View, string>> = {};
-    for (const v of Object.keys(files) as View[]) views[v] = garment.image;
-    return NextResponse.json({ demo: true, views, garment: garment.id, note: "Demo mode: sample views shown. Set CLOTHSY_API_KEY for real try-on." });
+    const sample = `data:${cloth.type};base64,${Buffer.from(await cloth.arrayBuffer()).toString("base64")}`;
+    for (const v of Object.keys(files) as View[]) views[v] = sample;
+    return NextResponse.json({ demo: true, views, note: "Demo mode: your cloth image is shown as a labelled sample, not a try-on. Set CLOTHSY_API_KEY for real try-on." });
   }
   try {
-    // Fetch the catalogue garment server-side and upload it once, so Clothsy
-    // never has to follow a redirect or reach a non-public URL.
-    const gRes = await fetch(garment.image);
-    if (!gRes.ok) throw new Error("Garment image could not be loaded.");
-    const garmentImageId = await uploadImage(key, await gRes.blob(), "garment.jpg");
+    // Upload the user's cloth image once, reuse it for every view.
+    const garmentImageId = await uploadImage(key, cloth, cloth.name || "cloth.jpg");
     const entries = await Promise.all(
-      (Object.entries(files) as [View, File][]).map(async ([view, file]) => [view, await clothsyTryon(key, file, garmentImageId, garment.title)] as const)
+      (Object.entries(files) as [View, File][]).map(async ([view, file]) => [view, await clothsyTryon(key, file, garmentImageId, "User uploaded cloth style")] as const)
     );
-    return NextResponse.json({ demo: false, views: Object.fromEntries(entries), garment: garment.id, aiLabel: "Try-on images are AI-generated." });
+    return NextResponse.json({ demo: false, views: Object.fromEntries(entries), aiLabel: "Try-on images are AI-generated." });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "Try-on failed" }, { status: 502 });
   }

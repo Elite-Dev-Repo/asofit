@@ -1,67 +1,58 @@
 # AsoFit
 
-See yourself in the cloth, then turn around in 3D — before the tailor cuts.
+Your cloth. Your body. Turn around in 3D — before the tailor cuts.
 
-Upload 2–4 photos of yourself (front, left, back, right), pick a Nigerian cloth
-style (aso-ebi, agbada, ankara, adire, satin), and AsoFit:
+Upload your own cloth style image (no catalogue, no presets) plus 2–4 photos
+of yourself (front, left, back, right), and AsoFit:
 
-1. Runs a virtual try-on on every angle you uploaded (Clothsy API), so each
-   view shows you wearing the outfit. Try-on images are AI-generated and
-   labelled on screen.
-2. Builds a 3D model from those dressed views that you can drag to rotate
-   and zoom. Engine order: Hunyuan3D multiview on a free Hugging Face GPU
-   Space first (no key needed), Tripo multiview-to-3D as backup when its
-   API key is set.
-3. Falls back to a drag-to-rotate turntable of the dressed views if 3D
-   generation is unavailable or fails.
-4. Turns optional height/chest/waist measurements into a size suggestion and
-   a copyable tailor sheet.
+1. Runs a virtual try-on on every angle in your uploaded cloth (Clothsy API).
+   Try-on images are AI-generated and labelled on screen.
+2. An agent analyzes the images in your browser — cloth palette, skin tone,
+   hair, body proportions, hem and sleeve read — using pixel analysis on
+   canvas. No hosted LLM is claimed or used for this step.
+3. Constructs a parametric SVG model of you wearing the cloth, with a pattern
+   generated from your fabric colours. Drag to rotate a full 360 degrees;
+   width, face/back details, arm swing and shading interpolate with the
+   angle. Auto-rotate and zoom included.
+4. Photo turntable of the dressed views as a secondary tab, plus an optional
+   photoreal GLB attempt (Hunyuan3D free GPU first, Tripo backup) that never
+   blocks the SVG model.
+5. Optional height/chest/waist measurements become a size suggestion and a
+   copyable tailor sheet.
 
 ## Demo mode
 
-With no Clothsy key set, the app runs in a clearly labelled demo mode:
-sample dressed views and a sample 3D model, never presented as your result.
-Hunyuan3D needs no key, so once real dressed views exist the 3D step is real
-even without a Tripo key.
+With no Clothsy key set, dressed views are clearly labelled samples (your
+cloth image), never presented as a try-on. Agent analysis and SVG
+construction still run for real on your uploads.
 
 ## Environment variables
 
-Set these on the server only (never in client code):
+Server only, set in the hosting dashboard. Never commit env files.
 
 | Variable | Purpose |
 | --- | --- |
-| `CLOTHSY_API_KEY` | Clothsy try-on API key (`clothsy_live_…`), from the Clothsy platform under Developer API |
-| `HF_TOKEN` | Optional. Raises the free Hunyuan3D GPU quota |
+| `CLOTHSY_API_KEY` | Clothsy try-on API key, from the Clothsy platform under Developer API |
+| `HF_TOKEN` | Optional. Raises the free Hunyuan3D GPU quota for the GLB attempt |
 | `HUNYUAN_SPACE_URL` | Optional. Override the Hunyuan3D Space host |
-| `TRIPO_API_KEY` | Optional backup. Tripo OpenAPI key, from platform.tripo3d.ai |
+| `TRIPO_API_KEY` | Optional GLB backup. Tripo OpenAPI key |
 
 ## Run locally
 
 ```bash
 npm install
-# create .env.local with the variables above, or skip it for demo mode
-npm run dev                  # http://localhost:3421
+npm run dev                  # http://localhost:3421, demo mode without keys
 ```
 
-Note: in real (non-demo) mode the garment image URL sent to Clothsy must be
+## API
 
-- `POST /api/tryon` — validates consent, front photo required, 2–4 JPEG/PNG
-  photos up to 4 MB. Uploads each photo to Clothsy `POST /images`, starts
-  `POST /tryons` with the garment image URL and `consent: true`, polls
-  `GET /tryons/{id}` until each view succeeds.
-- `POST /api/model` — uploads the dressed views to the Hunyuan3D Space
-  (`tencent/Hunyuan3D-2.1`, `generation_all` multiview slots front/back/
-  left/right) and joins its free GPU queue. If that cannot start and
-  `TRIPO_API_KEY` is set, falls back to Tripo
-  `POST /v3/generation/multiview-to-model`.
-- `GET /api/model?taskId=…` — polls the engine queue (Hunyuan3D queue
-  stream read in a bounded window per poll, or Tripo task status) and
-  returns a same-origin proxy URL for the GLB. The response names the
-  engine and carries honest queue status text for the UI.
-- `GET /api/model-file?url=…` — streams the GLB from the 3D engine hosts
-  only (`*.hf.space`, Tripo).
-- `GET /api/status` — reports whether keys are set (demo vs live).
+- `POST /api/tryon` — multipart: `cloth` image, person photos
+  (`front` required, 2–4 total, JPEG/PNG up to 4 MB), `consent=true`.
+  Uploads cloth + photos to Clothsy, try-on per view, polls to completion.
+- `POST /api/model` / `GET /api/model?taskId=…` — optional GLB generation
+  (Hunyuan3D Space queue, Tripo fallback), honest queue status.
+- `GET /api/model-file?url=…` — same-origin GLB proxy, engine hosts only.
+- `GET /api/status` — demo vs live.
 
-Consent is required before any upload: the person must be an adult, the
-photos must be their own, and they agree to processing for try-on and 3D
-generation.
+Consent is required before any upload: adult, own photos, agree to
+processing for virtual try-on.
