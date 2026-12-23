@@ -1,6 +1,8 @@
 // Likeness construction: trace the person's actual silhouette from each
 // photo, map their real face/hair, and fill the garment region with real
-// cloth texture. All pixel work happens in the browser.
+// cloth texture. Segmentation is ML (MediaPipe selfie segmenter, see
+// lib/segment.ts); colour flood-fill remains only as a last fallback.
+import { mlPersonMask } from "./segment";
 export interface TracedView {
   view: string;
   ok: boolean;
@@ -10,6 +12,7 @@ export interface TracedView {
   imgBox: { x: number; y: number; w: number; h: number };
   face?: { src: string; x: number; y: number; w: number; h: number };
   coverage: number;      // mask share of frame, for fallback decisions
+  method?: string;       // "ml" | "flood" segmentation used
 }
 type RGB = [number, number, number];
 const dist = (a: RGB, b: RGB) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -60,8 +63,14 @@ function segment(r: Raster): { mask: Uint8Array; coverage: number } {
       if (bgDist(nc) < 46 || (dist(nc, c) < 13 && bgDist(nc) < 85)) { bg[j] = 1; queue.push(j); }
     }
   }
-  let mask = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) mask[i] = bg[i] ? 0 : 1;
+  const raw = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) raw[i] = bg[i] ? 0 : 1;
+  return cleanup(raw, w, h);
+}
+
+// Largest connected component + hole fill, shared by ML and flood masks.
+function cleanup(input: Uint8Array, w: number, h: number): { mask: Uint8Array; coverage: number } {
+  let mask = input;
   // largest connected component
   const seen = new Uint8Array(w * h); let best: number[] = [];
   for (let s = 0; s < w * h; s++) {
@@ -169,10 +178,17 @@ function featherCrop(img: HTMLImageElement, sx: number, sy: number, sw: number, 
   return cv.toDataURL("image/png");
 }
 
-export async function traceView(view: string, src: string, palette: RGB[]): Promise<TracedView> {
+export async function traceView(view: string, src: string, palette: RGB[],
+  onStep?: (s: string) => void): Promise<TracedView> {
   const img = await loadImg(src);
   const r = raster(img, 340);
-  const { mask, coverage } = segment(r);
+  const ml = await mlPersonMask(img, r.w, r.h, onStep);
+  let { mask, coverage } = ml ? cleanup(ml, r.w, r.h) : segment(r);
+  let method = ml ? "ml" : "flood";
+  if (ml && (coverage < 0.03 || coverage > 0.95)) { // ML mask implausible: last-resort flood
+    const f = segment(r);
+    if (f.coverage >= 0.03 && f.coverage <= 0.95) { mask = f.mask; coverage = f.coverage; method = "flood"; }
+  }
   const bb = bbox(mask, r.w, r.h);
   const bw = Math.max(1, bb.maxX - bb.minX), bh = Math.max(1, bb.maxY - bb.minY);
   const ok = coverage > 0.04 && coverage < 0.92 && bh > r.h * 0.35;
@@ -219,7 +235,7 @@ export async function traceView(view: string, src: string, palette: RGB[]): Prom
       face = { src: featherCrop(img, sx * k, sy * k, sw * k, sh * k, mask, r.w, r.h, k), x: mx, y: my, w: sw * scale, h: sh * scale };
     }
   }
-  return { view, ok: ok && !!path, path, garmentPath, img: cropCv.toDataURL("image/jpeg", 0.86), imgBox, face, coverage };
+  return { view, ok: ok && !!path, path, garmentPath, img: cropCv.toDataURL("image/jpeg", 0.86), imgBox, face, coverage, method };
 }
 
 // Real cloth texture tile from the uploaded cloth photo.

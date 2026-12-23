@@ -2,7 +2,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { VIEWS, View } from "@/lib/views";
 import { ModelViewer, Turntable } from "@/components/Viewer";
-import { SvgModel } from "@/components/SvgModel";
 import { LikenessModel } from "@/components/LikenessModel";
 import { analyze, Analysis } from "@/lib/analyze";
 
@@ -98,7 +97,7 @@ export default function Page() {
     try {
       const a = await analyze(clothPreview, previews, data.views, !!data.demo,
         (s) => setAgentLog((l) => [...l, s]));
-      setAnalysis(a); setPhase("done"); setTab("svg");
+      setAnalysis(a); setPhase("done"); setTab(a.likeness ? "svg" : "turn");
       setTimeout(() => document.getElementById("model")?.scrollIntoView({ behavior: "smooth" }), 150);
     } catch {
       setPhase("dressed");
@@ -200,12 +199,12 @@ export default function Page() {
           </div>
           {tab === "svg" ? (
             <div className="modelgrid">
-              {analysis.likeness ? <LikenessModel a={analysis} /> : <SvgModel a={analysis} />}
+              {analysis.likeness ? <LikenessModel a={analysis} /> : <Turntable views={views} />}
               <aside className="readout">
                 <h3>Agent readout</h3>
                 <p className="note">{analysis.likeness
-                  ? "Your silhouette traced from your photos, your face mapped, real cloth texture sampled — constructed in your browser. No hosted model, nothing uploaded for this step."
-                  : "Could not trace a clean silhouette from those photos, so this is the measured model. Plain-background, full-length photos trace best."}</p>
+                  ? "Your silhouette cut out by an ML segmentation model running in your browser, your face mapped, real cloth texture sampled. Nothing uploaded for this step."
+                  : "Segmentation could not isolate you in those photos, so no generic model is shown — use the photo turntable. Full-length photos with you fully in frame work best."}</p>
                 <div className="swatches">
                   {analysis.palette.map((c) => <span key={c} title={c} style={{ background: c }} />)}
                 </div>

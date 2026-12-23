@@ -11,14 +11,24 @@ of yourself (front, left, back, right), and AsoFit:
    hair, body proportions, hem and sleeve read — using pixel analysis on
    canvas. No hosted LLM is claimed or used for this step.
 3. Constructs an SVG model that looks like you: your actual silhouette is
-   traced from each photo (border-colour background segmentation, contour
-   tracing, smoothing), filled with your photo, your real face and hair
-   mapped on top, and the garment region textured with real cloth cropped
-   from your upload. Drag to rotate a full 360 degrees — traced angle
-   layers crossfade and narrow with shifting shading. Auto-rotate and zoom
-   included. If no clean silhouette can be traced (busy background), it
-   falls back to a measured parametric model and says so on screen.
-   Plain-background, full-length photos trace best.
+   cut out of each photo by an ML segmentation model running in your
+   browser — MediaPipe ImageSegmenter (`@mediapipe/tasks-vision`,
+   Apache-2.0) with the selfie_segmenter model (float16, ~244 KB;
+   runtime + model served same-origin via `/api/mp` with immutable
+   caching, first load only). Chosen over `@imgly/background-removal`
+   (AGPL licence, ~40 MB of model resources) and MODNet via
+   `@huggingface/transformers` (6.6 MB quantized model plus ONNX
+   runtime) for size and licence; it segments full-body people against
+   busy street backgrounds. The ML mask is contour-traced and smoothed,
+   filled with your photo, your real face and hair mapped on top, and
+   the garment region textured with real cloth cropped from your
+   upload. Colour flood-fill segmentation remains only as a last
+   fallback if the model cannot load. Drag to rotate a full 360
+   degrees — traced angle layers crossfade and narrow with shifting
+   shading. Auto-rotate and zoom included. If segmentation cannot
+   isolate you, no generic model is shown: the photo turntable becomes
+   primary and the readout says why. Full-length photos with you fully
+   in frame work best.
 4. Photo turntable of the dressed views as a secondary tab, plus an optional
    photoreal GLB attempt (Hunyuan3D free GPU first, Tripo backup) that never
    blocks the SVG model.

@@ -133,12 +133,16 @@ export async function analyze(clothSrc: string, previews: Partial<Record<string,
     await step("Agent: demo mode — using a long drape with normal sleeves.");
   }
   await step(`Agent: garment read — ${hem} hem, ${sleeves} sleeves.`);
-  await step("Agent: tracing your silhouette from each photo…");
+  await step("Agent: tracing your silhouette from each photo with ML segmentation…");
   const traced: TracedView[] = [];
   for (const v of ["front", "left", "back", "right"]) {
     const src = demo ? previews[v] : (dressed[v] || previews[v]);
     if (!src) continue;
-    try { traced.push(await traceView(v, src, pal)); } catch { /* view skipped */ }
+    try {
+      const t = await traceView(v, src, pal, (m) => { log.push(m); onStep(m); });
+      traced.push(t);
+      await step(`Agent: ${v} view — ${t.method === "ml" ? "ML mask" : "fallback mask"} covers ${(t.coverage * 100).toFixed(0)}% of frame${t.ok ? ", silhouette traced." : ", not clean enough to trace."}`);
+    } catch { /* view skipped */ }
   }
   // synthesise missing side/back layers from traced views so rotation is full
   const have = new Set(traced.filter((t) => t.ok).map((t) => t.view));
@@ -153,7 +157,7 @@ export async function analyze(clothSrc: string, previews: Partial<Record<string,
   const likeness = traced.some((t) => t.ok);
   await step(likeness
     ? "Agent: silhouette traced, face mapped, real cloth texture sampled. Constructing your model…"
-    : "Agent: could not trace a clean silhouette (busy background?) — using the measured model instead. Plain-background photos trace best.");
+    : "Agent: segmentation could not isolate you in those photos, so no model was constructed — your photo turntable is shown instead. Full-length photos with you fully in frame work best.");
   const texture = await clothTexture(clothSrc).catch(() => "");
   return { palette: pal.map(hex), skin: hex(skin), hair: hex(hair), shoulder, waist, hip, hem, sleeves, log, traced, clothTexture: texture, likeness, demo };
 }
