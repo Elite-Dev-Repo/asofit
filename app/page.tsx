@@ -37,6 +37,8 @@ export default function Page() {
   const [modelDemo, setModelDemo] = useState(false);
   const [showTurn, setShowTurn] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
+  const [engine, setEngine] = useState("");
+  const [modelNote, setModelNote] = useState("");
   const [measure, setMeasure] = useState({ height: "", chest: "", waist: "" });
   const [copied, setCopied] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -85,11 +87,12 @@ export default function Page() {
     document.getElementById("result")?.scrollIntoView({ behavior: "smooth" });
   }
 
-  async function runModel() {
-    setError(""); setPhase("model"); setProgress(5);
-    const res = await fetch("/api/model", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ views }) });
+  async function runModel(prefer?: string) {
+    setError(""); setPhase("model"); setProgress(5); setModelNote("Starting 3D generation…");
+    const res = await fetch("/api/model", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ views, prefer }) });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) { setPhase("dressed"); setShowTurn(true); return setError(`${data.error || "3D failed."} Showing the turntable instead.`); }
+    if (!res.ok) { setPhase("dressed"); setShowTurn(true); setModelNote(""); return setError(`${data.error || "3D failed."} Showing the turntable instead.`); }
+    setEngine(data.engine || ""); setModelNote(data.note || "");
     if (data.status === "success" && data.modelUrl) {
       setModelUrl(data.modelUrl); setModelDemo(!!data.demo); setPhase("done"); setProgress(100); return;
     }
@@ -100,15 +103,23 @@ export default function Page() {
       const r = await fetch(`/api/model?taskId=${encodeURIComponent(taskId)}`);
       const d = await r.json().catch(() => ({}));
       if (typeof d.progress === "number") setProgress(Math.max(5, d.progress));
+      else setProgress(Math.min(90, 5 + tries));
+      if (d.note) setModelNote(d.note);
+      if (d.engine) setEngine(d.engine);
       if (d.status === "success" && d.modelUrl) {
         if (pollRef.current) clearInterval(pollRef.current);
         setModelUrl(d.modelUrl); setModelDemo(!!d.demo); setPhase("done"); setProgress(100);
-      } else if (d.status === "failed" || tries > 60) {
+        setModelNote(d.engine === "hunyuan" ? "Model generated with Hunyuan3D (free GPU)." : d.engine === "tripo" ? "Model generated with Tripo." : "");
+      } else if (d.status === "failed" && d.canFallback && prefer !== "tripo") {
         if (pollRef.current) clearInterval(pollRef.current);
-        setPhase("dressed"); setShowTurn(true);
-        setError("3D generation did not finish. Showing the turntable of your dressed views instead.");
+        setModelNote("Free 3D engine failed, trying the backup engine…");
+        runModel("tripo");
+      } else if (d.status === "failed" || tries > 90) {
+        if (pollRef.current) clearInterval(pollRef.current);
+        setPhase("dressed"); setShowTurn(true); setModelNote("");
+        setError(`${d.error || "3D generation did not finish."} Showing the turntable of your dressed views instead.`);
       }
-    }, 4000);
+    }, 5000);
   }
 
   return (
@@ -120,7 +131,7 @@ export default function Page() {
 
       <h1>See yourself in the cloth. Then <em>turn around</em> in 3D.</h1>
       <p className="lede">Upload 2–4 photos of yourself — front, left, back, right. Pick an aso-ebi, agbada or ankara style. AsoFit dresses every angle, then builds a 3D model of you wearing it, before the tailor cuts a single yard.</p>
-      {demo && <p className="note">Demo mode is on because API keys are not set yet: you will see clearly labelled sample views and a sample 3D model. The full flow activates when the keys are added.</p>}
+      {demo && <p className="note">Demo mode is on because the try-on key is not set yet: you will see clearly labelled sample views and a sample 3D model. 3D generation itself runs on a free Hunyuan3D GPU once real dressed views exist.</p>}
 
       <section className="step">
         <div className="label">Step 01 — Pick the cloth</div>
@@ -174,12 +185,13 @@ export default function Page() {
             ))}
           </div>
           <div className="row">
-            <button className="pill" disabled={phase === "model"} onClick={runModel}>
+            <button className="pill" disabled={phase === "model"} onClick={() => runModel()}>
               {phase === "model" ? "Building your 3D self…" : "Build my 3D model"} ↗
             </button>
             <button className="pill ghost" onClick={() => setShowTurn(!showTurn)}>{showTurn ? "Hide turntable" : "Turntable view"} ↗</button>
           </div>
           {phase === "model" && <div className="progress"><i style={{ width: `${progress ?? 10}%` }} /></div>}
+          {modelNote && <p className="note" style={{ marginTop: 10 }}>{modelNote}</p>}
           {showTurn && <div style={{ marginTop: 18 }}><Turntable views={views} /></div>}
         </section>
       )}
@@ -188,7 +200,7 @@ export default function Page() {
         <section className="step">
           <div className="label">Step 04 — Turn yourself around {modelDemo ? "(demo sample model)" : ""}</div>
           <ModelViewer src={modelUrl} />
-          {modelDemo && <p className="note">This is a sample 3D model shown in demo mode, not generated from your photos.</p>}
+          {modelDemo ? <p className="note">This is a sample 3D model shown in demo mode, not generated from your photos.</p> : engine && <p className="note">Generated from your dressed views{engine === "hunyuan" ? " with Hunyuan3D (free GPU)" : engine === "tripo" ? " with Tripo" : ""}. Drag to rotate, scroll or pinch to zoom.</p>}
         </section>
       )}
 
