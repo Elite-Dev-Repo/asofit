@@ -1,0 +1,47 @@
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{background:#f5f3ee;color:#141414;font-family:Inter,ui-sans-system,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:1120px;margin:0 auto;padding:28px 20px 80px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+.logo{font-size:22px;font-weight:650;letter-spacing:-.03em}
+.pill{display:inline-flex;align-items:center;gap:8px;background:#141414;color:#f5f3ee;border:0;border-radius:999px;padding:13px 22px;font-size:15px;font-weight:550;cursor:pointer}
+.pill:disabled{opacity:.45;cursor:not-allowed}
+.pill.ghost{background:#fff;color:#141414;border:1px solid #e3ded2}
+.badge{display:inline-block;background:#b8ff5e;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:650;letter-spacing:.06em;text-transform:uppercase}
+.badge.demo{background:#ffe08a}
+h1{font-size:clamp(40px,7vw,76px);line-height:1.02;font-weight:380;letter-spacing:-.04em;margin:28px 0 14px;max-width:820px}
+h1 em{font-style:italic;background:linear-gradient(transparent 58%,#b8ff5e 58%,#b8ff5e 92%,transparent 92%);padding:0 4px}
+.lede{color:#6b675e;font-size:18px;line-height:1.55;max-width:640px;margin:0 0 8px}
+.step{margin-top:44px}
+.label{font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:#8a8578;font-weight:650;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
+.card{background:#fff;border:1px solid #e7e2d6;border-radius:20px;padding:14px;text-align:left;cursor:pointer;font:inherit}
+.card.sel{border-color:#141414;outline:2px solid #b8ff5e}
+.card img{width:100%;height:190px;object-fit:cover;border-radius:14px;display:block;background:#eee9dc}
+.card h3{margin:12px 0 4px;font-size:16px;letter-spacing:-.01em}
+.card p{margin:0;color:#6b675e;font-size:13.5px;line-height:1.45}
+.uploads{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+.slot{background:#fff;border:1.5px dashed #cfc9b8;border-radius:20px;min-height:210px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;cursor:pointer;padding:14px;text-align:center}
+.slot.filled{border-style:solid;border-color:#141414}
+.slot img{width:100%;height:150px;object-fit:cover;border-radius:14px}
+.slot b{text-transform:capitalize}
+.slot span{color:#6b675e;font-size:13px}
+.consent{display:flex;gap:10px;align-items:flex-start;background:#fff;border:1px solid #e7e2d6;border-radius:16px;padding:16px;margin-top:16px;font-size:14.5px;line-height:1.5;cursor:pointer}
+.consent input{margin-top:3px;width:18px;height:18px;accent-color:#141414}
+.err{background:#fff1f0;border:1px solid #f0c6c0;color:#8c2b1f;border-radius:14px;padding:14px 16px;margin-top:16px;font-size:14.5px}
+.note{color:#6b675e;font-size:14px;line-height:1.55}
+.viewer{background:#fff;border:1px solid #e7e2d6;border-radius:24px;overflow:hidden}
+model-viewer{width:100%;height:520px;background:radial-gradient(circle at 50% 35%,#fffdf6,#f1ecdf)}
+.turn{position:relative;background:#fff;border:1px solid #e7e2d6;border-radius:24px;overflow:hidden;user-select:none;touch-action:pan-y;cursor:grab}
+.turn img{width:100%;height:520px;object-fit:contain;display:block;pointer-events:none;background:#fbf9f3}
+.turn .tag{position:absolute;left:16px;bottom:16px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px}
+.inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+.field{background:#fff;border:1px solid #e7e2d6;border-radius:16px;padding:14px}
+.field label{display:block;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#8a8578;font-weight:650;margin-bottom:8px}
+.field input{width:100%;border:0;outline:0;font-size:20px;font:inherit;background:transparent}
+.sheet{background:#141414;color:#f5f3ee;border-radius:20px;padding:20px;white-space:pre-wrap;font-size:14.5px;line-height:1.65;margin-top:16px}
+.progress{height:8px;background:#e7e2d6;border-radius:99px;overflow:hidden;margin-top:14px}
+.progress i{display:block;height:100%;background:#141414;transition:width .4s}
+footer{margin-top:64px;color:#8a8578;font-size:13.5px;line-height:1.6;border-top:1px solid #e7e2d6;padding-top:20px}
+@media(max-width:640px){model-viewer,.turn img{height:400px}h1{font-size:42px}}
