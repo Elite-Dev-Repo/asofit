@@ -1,254 +1,367 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { VIEWS, View } from "@/lib/views";
-import { ModelViewer, Turntable } from "@/components/Viewer";
-import { LikenessModel } from "@/components/LikenessModel";
-import { analyze, Analysis } from "@/lib/analyze";
+import { useEffect, useRef, useState } from "react";
+import { PRODUCT_NAME, PRODUCT_TAGLINE } from "@/lib/config";
+import {
+  PackItem, Mannequin, SAMPLE_MODELS, SAMPLE_ITEMS, REJECTED, Category,
+  preflight, demoPreview, captionFor, exportSized, measurementsCard, download, uid, loadImage,
+} from "@/lib/pack";
 
-type Phase = "idle" | "tryon" | "dressed" | "agent" | "done";
-const HINTS: Record<View, string> = {
-  front: "Required. Full length, facing camera, plain background.",
-  left: "Turn your left side to camera.",
-  back: "Back to camera, full length.",
-  right: "Turn your right side to camera.",
-};
+const CATEGORIES: { v: Category; label: string }[] = [
+  { v: "top", label: "Top / shirt" }, { v: "dress", label: "Dress" }, { v: "jacket", label: "Jacket / coat" },
+  { v: "trousers", label: "Trousers" }, { v: "skirt", label: "Skirt" },
+  { v: "footwear", label: "Footwear (not supported yet)" }, { v: "bag", label: "Bag (not supported yet)" },
+  { v: "jewellery", label: "Jewellery (not supported yet)" },
+];
 
-async function shrink(file: File): Promise<File> {
-  try {
-    const bmp = await createImageBitmap(file);
-    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(bmp.width * scale); canvas.height = Math.round(bmp.height * scale);
-    canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.88));
-    return blob ? new File([blob], "photo.jpg", { type: "image/jpeg" }) : file;
-  } catch { return file; }
-}
-
-export default function Page() {
-  const [cloth, setCloth] = useState<File | null>(null);
-  const [clothPreview, setClothPreview] = useState("");
-  const [photos, setPhotos] = useState<Partial<Record<View, File>>>({});
-  const [previews, setPreviews] = useState<Partial<Record<View, string>>>({});
+export default function Home() {
+  const [mannequin, setMannequin] = useState<Mannequin>(SAMPLE_MODELS[0]);
   const [consent, setConsent] = useState(false);
-  const [phase, setPhase] = useState<Phase>("idle");
+  const [shopName, setShopName] = useState("");
+  const [items, setItems] = useState<PackItem[]>([]);
+  const [realEnabled, setRealEnabled] = useState(false);
+  const [realConfirm, setRealConfirm] = useState(false);
+  const [clothsyReady, setClothsyReady] = useState<boolean | null>(null);
+  const [running, setRunning] = useState(false);
+  const [log, setLog] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const [views, setViews] = useState<Record<string, string>>({});
-  const [demo, setDemo] = useState<boolean | null>(null);
-  const [tryonDemo, setTryonDemo] = useState(false);
-  const [analysis, setAnalysis] = useState<Analysis | null>(null);
-  const [agentLog, setAgentLog] = useState<string[]>([]);
-  const [tab, setTab] = useState<"svg" | "turn">("svg");
-  const [glbUrl, setGlbUrl] = useState("");
-  const [glbNote, setGlbNote] = useState("");
-  const [measure, setMeasure] = useState({ height: "", chest: "", waist: "" });
-  const [copied, setCopied] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const photoCount = Object.keys(photos).length;
+  const [copied, setCopied] = useState("");
+  const [beforeAfter, setBeforeAfter] = useState(50);
+  const [demoAfter, setDemoAfter] = useState("");
+  const mannequinInput = useRef<HTMLInputElement>(null);
+  const batchInput = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { fetch("/api/status").then((r) => r.json()).then((d) => setDemo(d.demo)).catch(() => setDemo(true)); }, []);
-  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
+  useEffect(() => {
+    fetch("/api/status").then((r) => r.json()).then((s) => setClothsyReady(!!s.clothsy)).catch(() => setClothsyReady(false));
+    (async () => setDemoAfter(await demoPreview({ original: SAMPLE_ITEMS[0].image } as PackItem, SAMPLE_MODELS[0])))();
+  }, []);
 
-  const size = useMemo(() => {
-    const chest = parseFloat(measure.chest);
-    if (!chest) return "";
-    if (chest < 90) return "S"; if (chest < 100) return "M"; if (chest < 110) return "L"; if (chest < 122) return "XL"; return "XXL";
-  }, [measure.chest]);
+  const say = (m: string) => setLog((l) => [...l.slice(-7), m]);
+  const patch = (id: string, p: Partial<PackItem>) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...p } : x)));
 
-  const sheet = [
-    `AsoFit tailor sheet`,
-    `Cloth: your uploaded style image`,
-    analysis && `Cloth palette: ${analysis.palette.join(" ")}`,
-    analysis && `Garment read: ${analysis.hem} hem, ${analysis.sleeves} sleeves`,
-    measure.height && `Height: ${measure.height} cm`,
-    measure.chest && `Chest: ${measure.chest} cm`,
-    measure.waist && `Waist: ${measure.waist} cm`,
-    size && `Suggested size: ${size}`,
-    `Views fitted: ${Object.keys(views).join(", ") || "pending"}`,
-  ].filter(Boolean).join("\n");
-
-  async function onCloth(file?: File) {
-    if (!file) return;
-    const small = await shrink(file);
-    setCloth(small); setClothPreview(URL.createObjectURL(small));
-  }
-  async function onPhoto(view: View, file?: File) {
-    if (!file) return;
-    const small = await shrink(file);
-    setPhotos((p) => ({ ...p, [view]: small }));
-    setPreviews((p) => ({ ...p, [view]: URL.createObjectURL(small) }));
-  }
-
-  async function runAll() {
-    setError(""); setAnalysis(null); setAgentLog([]); setGlbUrl(""); setGlbNote("");
-    if (!cloth) return setError("Upload your cloth style image first (Step 01).");
-    if (!photos.front) return setError("Add your front photo first.");
-    if (photoCount < 2) return setError("Add at least 2 photos — front plus left, back or right.");
-    if (!consent) return setError("Tick the consent box first: adult, your own photos, agree to processing.");
-    setPhase("tryon");
-    const form = new FormData();
-    form.set("cloth", cloth); form.set("consent", "true");
-    for (const v of VIEWS) if (photos[v]) form.set(v, photos[v]!);
-    const res = await fetch("/api/tryon", { method: "POST", body: form });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) { setPhase("idle"); return setError(data.error || "Try-on failed. Try again."); }
-    setViews(data.views); setTryonDemo(!!data.demo); setPhase("agent");
-    document.getElementById("result")?.scrollIntoView({ behavior: "smooth" });
+  async function onMannequin(file: File) {
+    setError("");
     try {
-      const a = await analyze(clothPreview, previews, data.views, !!data.demo,
-        (s) => setAgentLog((l) => [...l, s]));
-      setAnalysis(a); setPhase("done"); setTab(a.likeness ? "svg" : "turn");
-      setTimeout(() => document.getElementById("model")?.scrollIntoView({ behavior: "smooth" }), 150);
-    } catch {
-      setPhase("dressed");
-      setError("The agent could not read those images in this browser. Your dressed views are below — try clearer photos on a plain background.");
+      const pf = await preflight(file, "Mannequin photo");
+      setMannequin({ kind: "own", name: "Your store mannequin", image: pf.dataUrl });
+      say(`Mannequin ready. ${pf.fixes.join(". ") || "No fixes needed."} ${pf.warnings.join(" ")}`);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not use that photo."); }
+  }
+
+  async function addFiles(files: FileList | File[]) {
+    setError("");
+    const list = Array.from(files).slice(0, 20 - items.length);
+    if (!list.length) { setError("Batch is full at 20 items. Finish or remove some first."); return; }
+    for (const file of list) {
+      try {
+        const pf = await preflight(file, file.name);
+        setItems((xs) => [...xs, {
+          id: uid(), title: "", category: "top", size: "", condition: "Good", price: "", flaw: "",
+          chest: "", length: "", sleeve: "", waist: "", original: pf.dataUrl, rawName: file.name,
+          fixes: pf.fixes, warnings: pf.warnings, status: "ready", regenerations: 0,
+          idempotencyKey: `pack-${uid()}-${uid()}`,
+        }]);
+        say(`${file.name}: preflight passed${pf.fixes.length ? ` (${pf.fixes.join("; ")})` : ""}.`);
+      } catch (e) { setError(e instanceof Error ? e.message : "A photo could not be used."); }
     }
   }
 
-  async function runGlb() {
-    setGlbNote("Optional photoreal GLB: starting free Hunyuan3D attempt…");
-    const res = await fetch("/api/model", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ views }) });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) return setGlbNote(data.error || "GLB attempt failed. Your SVG model above is unaffected.");
-    if (data.status === "success" && data.modelUrl) { setGlbUrl(data.modelUrl); setGlbNote(data.demo ? "Sample GLB (demo)." : "GLB ready."); return; }
-    let tries = 0;
-    pollRef.current = setInterval(async () => {
-      tries++;
-      const r = await fetch(`/api/model?taskId=${encodeURIComponent(data.taskId)}`);
-      const d = await r.json().catch(() => ({}));
-      if (d.note) setGlbNote(d.note);
-      if (d.status === "success" && d.modelUrl) { if (pollRef.current) clearInterval(pollRef.current); setGlbUrl(d.modelUrl); setGlbNote("GLB ready."); }
-      else if (d.status === "failed" || tries > 90) { if (pollRef.current) clearInterval(pollRef.current); setGlbNote(d.error || "GLB attempt did not finish. Your SVG model above is unaffected."); }
-    }, 5000);
+  async function loadSamples() {
+    setError("");
+    const made: PackItem[] = [];
+    for (const s of SAMPLE_ITEMS) {
+      const blob = await (await fetch(s.image)).blob();
+      const pf = await preflight(blob, s.title);
+      made.push({
+        id: uid(), title: s.title, category: s.category, size: s.size, condition: s.condition,
+        price: s.price, flaw: s.flaw, chest: s.chest, length: s.length, sleeve: s.sleeve, waist: s.waist,
+        original: pf.dataUrl, rawName: "sample item", fixes: pf.fixes,
+        warnings: [...pf.warnings, "Sample item with a messy floor-shot background, for the demo."],
+        status: "ready", regenerations: 0, idempotencyKey: `pack-${uid()}-${uid()}`,
+      });
+    }
+    setItems(made);
+    say("3 sample thrift items loaded. Press Generate packs.");
+    document.getElementById("generate")?.scrollIntoView({ behavior: "smooth" });
   }
 
-  const busy = phase === "tryon" || phase === "agent";
+  function validate(item: PackItem): string | null {
+    if (REJECTED.includes(item.category))
+      return `${item.category} cannot be placed on a model yet. Sell it with the cleaned real pack instead, no credit spent.`;
+    if (!item.title.trim()) return "Add a title first. It improves garment placement and protects the credit.";
+    if (item.condition !== "Like new" && !item.flaw.trim())
+      return "Add a flaw note, or mark it Like new. Buyers must see condition before they claim.";
+    return null;
+  }
+
+  async function generateOne(item: PackItem, regenerate = false): Promise<void> {
+    const problem = validate(item);
+    if (problem) { patch(item.id, { status: "rejected", rejectReason: problem }); say(`${item.title || item.rawName}: ${problem}`); return; }
+    patch(item.id, { status: "generating", error: undefined, rejectReason: undefined });
+    try {
+      if (!realEnabled) {
+        await new Promise((r) => setTimeout(r, 700));
+        const preview = await demoPreview(item, mannequin);
+        patch(item.id, { status: "review", preview, previewKind: "demo", regenerations: item.regenerations + (regenerate ? 1 : 0) });
+        say(`${item.title}: demo pack ready. No credit spent.`);
+        return;
+      }
+      if (mannequin.kind === "sample")
+        throw new Error("Real generation needs your own consented mannequin photo. Sample models are placeholders for the demo only.");
+      const toFile = async (dataUrl: string, name: string) =>
+        new File([await (await fetch(dataUrl)).blob()], name, { type: "image/jpeg" });
+      const form = new FormData();
+      form.append("enableReal", "true");
+      form.append("consent", "true");
+      form.append("title", item.title);
+      form.append("idempotencyKey", regenerate ? `${item.idempotencyKey}-r${item.regenerations + 1}` : item.idempotencyKey);
+      form.append("garment", await toFile(item.original, "garment.jpg"));
+      form.append("mannequin", await toFile(mannequin.image, "mannequin.jpg"));
+      const res = await fetch("/api/pack-tryon", { method: "POST", body: form });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.resultUrl) throw new Error(body.error || "Generation failed. Failed try-ons are refunded.");
+      let stored = body.resultUrl as string;
+      try {
+        const img = await loadImage(body.resultUrl);
+        const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+        c.getContext("2d")!.drawImage(img, 0, 0);
+        stored = c.toDataURL("image/jpeg", 0.92);
+      } catch { /* keep remote URL if canvas copy is blocked */ }
+      patch(item.id, { status: "review", preview: stored, previewKind: "ai", regenerations: item.regenerations + (regenerate ? 1 : 0) });
+      say(`${item.title}: AI preview ready. Match-check it against the real photo.`);
+    } catch (e) {
+      patch(item.id, { status: "failed", error: e instanceof Error ? e.message : "Generation failed." });
+      say(`${item.title}: ${e instanceof Error ? e.message : "failed"}`);
+    }
+  }
+
+  async function generateAll() {
+    if (realEnabled && (!realConfirm || !consent)) {
+      setError("Real generation spends 1 credit per finished item. Tick the credit confirmation and mannequin consent first.");
+      return;
+    }
+    setError(""); setRunning(true);
+    const queue = items.filter((i) => ["ready", "failed", "rejected"].includes(i.status));
+    queue.forEach((i) => patch(i.id, { status: "queued" }));
+    for (const item of queue) await generateOne(item);
+    setRunning(false);
+  }
+
+  const approved = items.filter((i) => i.status === "approved");
+  const readyCount = items.filter((i) => ["ready", "failed", "rejected"].includes(i.status)).length;
+
+  async function exportPack(item: PackItem, channel: "instagram" | "whatsapp" | "square") {
+    const sizes = { instagram: [1080, 1350], whatsapp: [1080, 1920], square: [1080, 1080] } as const;
+    const [w, h] = sizes[channel];
+    const base = (item.title || "thrift-item").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    if (item.preview) download(await exportSized(item.preview, w, h,
+      item.previewKind === "ai" ? "Styled preview on our store model (AI-generated)" : "Demo preview, not an AI try-on"), `${base}-${channel}-preview.jpg`);
+    download(await exportSized(item.original, w, h, "Real item photo"), `${base}-${channel}-real.jpg`);
+    download(await exportSized(measurementsCard(item), w, h), `${base}-${channel}-measurements.jpg`);
+    say(`${item.title}: ${channel} pack exported (${w}×${h}).`);
+  }
+
   return (
     <main className="wrap">
-      <div className="top">
-        <div className="logo">AsoFit</div>
-        {demo !== null && <span className={`badge ${demo ? "demo" : ""}`}>{demo ? "Demo mode — sample try-on" : "Live pipeline"}</span>}
+      <header className="top">
+        <div className="logo">{PRODUCT_NAME}</div>
+        <span className="badge">For thrift &amp; resale sellers</span>
+      </header>
+      <h1>Hanger shot in. <em>Listing pack</em> out.</h1>
+      <p className="lede">
+        For one-of-one sellers on Instagram and WhatsApp: turn the floor photo you already took into a
+        trusted listing pack, on-body preview plus real photos, measurements and caption, in under a minute.
+        No modelling, no steaming theatre, no lying about the item.
+      </p>
+      <p className="note">
+        The job, priced: <b>first 10 packs free</b>, then pay per pack or in bundles of 50 / 200 / 500.
+        You only pay for a pack you approved. Failed generations cost you nothing.
+      </p>
+      <div className="row">
+        <button className="pill" onClick={loadSamples}>Try the demo batch ↗</button>
+        <a className="pill ghost" href="#studio" style={{ textDecoration: "none" }}>Open the studio</a>
       </div>
 
-      <h1>Your cloth. Your body. <em>Turn around</em> in 3D.</h1>
-      <p className="lede">Upload the cloth style you want, plus 2–4 photos of yourself — front, left, back, right. AsoFit dresses every angle in your cloth, then an agent analyzes the images and constructs a 3D SVG model of you wearing it, right in your browser.</p>
-      {demo && <p className="note">Demo mode: the try-on key is not set, so dressed views are labelled samples. The agent analysis and SVG construction still run for real on your uploads.</p>}
-
       <section className="step">
-        <div className="label">Step 01 — Upload your cloth style</div>
-        <label className={`slot clothslot ${clothPreview ? "filled" : ""}`}>
-          {clothPreview ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={clothPreview} alt="Your cloth style" /> : <span style={{ fontSize: 28 }}>＋</span>}
-          <b>{clothPreview ? "Your cloth — tap to replace" : "Add cloth image"}</b>
-          <span>One garment or fabric photo. Plain background works best. No catalogue, no presets — your cloth only.</span>
-          <input type="file" accept="image/jpeg,image/png" hidden onChange={(e) => onCloth(e.target.files?.[0])} />
-        </label>
+        <div className="label">Before / after · drag the slider</div>
+        <div className="ba">
+          <img src={SAMPLE_ITEMS[0].image} alt="Sample garment shot on a messy floor" />
+          {demoAfter && <img src={demoAfter} alt="Demo listing preview" style={{ clipPath: `inset(0 0 0 ${beforeAfter}%)` }} />}
+          <span className="ba-tag left">Your hanger / floor shot</span>
+          <span className="ba-tag right">Listing pack preview</span>
+          <input type="range" min={0} max={100} value={beforeAfter} onChange={(e) => setBeforeAfter(+e.target.value)} aria-label="Before after slider" />
+        </div>
+        <p className="note">Demo preview shown. With real generation on, Clothsy AI puts the garment on your store mannequin. The real photo always stays in the pack.</p>
       </section>
 
-      <section className="step">
-        <div className="label">Step 02 — Your photos, 2 to 4 angles</div>
-        <div className="uploads">
-          {VIEWS.map((v) => (
-            <label key={v} className={`slot ${previews[v] ? "filled" : ""}`}>
-              {previews[v] ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={previews[v]} alt={`${v} preview`} /> : <span style={{ fontSize: 28 }}>＋</span>}
-              <b>{v}{v === "front" ? " *" : ""}</b>
-              <span>{previews[v] ? "Tap to replace" : HINTS[v]}</span>
-              <input type="file" accept="image/jpeg,image/png" hidden onChange={(e) => onPhoto(v, e.target.files?.[0])} />
-            </label>
+      <section className="step" id="studio">
+        <div className="label">Step 01 · Your store mannequin, set once</div>
+        <div className="grid">
+          {SAMPLE_MODELS.map((m) => (
+            <button key={m.name} className={`card ${mannequin.name === m.name ? "sel" : ""}`} onClick={() => setMannequin(m)}>
+              <img src={m.image} alt={m.name} /><h3>{m.name}</h3>
+              <p>Placeholder for the demo. Licensed base models replace these.</p>
+            </button>
           ))}
+          <button className={`card ${mannequin.kind === "own" ? "sel" : ""}`} onClick={() => mannequinInput.current?.click()}>
+            {mannequin.kind === "own" ? <img src={mannequin.image} alt="Your store mannequin" /> :
+              <div className="slot" style={{ minHeight: 190 }}><b>Upload yours</b><span>Full-length, facing camera, plain background</span></div>}
+            <h3>Your own mannequin</h3><p>One consented portrait, reused for every listing.</p>
+          </button>
         </div>
+        <input ref={mannequinInput} type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && onMannequin(e.target.files[0])} />
         <label className="consent">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-          <span>I am an adult, these are my own photos, and I agree to them being processed for virtual try-on. Try-on images are AI-generated. The SVG model is constructed in my browser from image analysis.</span>
+          <span>I confirm the mannequin is an adult, the photo is mine or I have written consent to use it,
+          and I agree to AI try-on processing. Sample models are placeholders and are never used for real generation.</span>
         </label>
-        {error && <div className="err">{error}</div>}
-        <div className="row">
-          <button className="pill" disabled={busy} onClick={runAll}>
-            {phase === "tryon" ? "Dressing every angle…" : phase === "agent" ? "Agent constructing your model…" : "Dress me + build my 3D model"} ↗
-          </button>
-          <span className="note">{cloth ? "Cloth added" : "No cloth yet"} · {photoCount}/4 photos. Front plus one more angle minimum.</span>
+        <div className="inputs" style={{ marginTop: 14 }}>
+          <div className="field"><label>Shop name for captions</label>
+            <input value={shopName} onChange={(e) => setShopName(e.target.value)} placeholder="@yourthriftpage" /></div>
         </div>
       </section>
 
-      {(phase === "agent" || phase === "dressed" || phase === "done") && (
-        <section className="step" id="result">
-          <div className="label">Step 03 — You, wearing your cloth {tryonDemo ? "(demo sample)" : ""}</div>
-          <div className="grid">
-            {Object.entries(views).map(([v, url]) => (
-              <div key={v} className="card" style={{ cursor: "default" }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={url} alt={`${v} view wearing your cloth`} />
-                <h3 style={{ textTransform: "capitalize" }}>{v} view</h3>
-                <p>{tryonDemo ? "Sample — demo mode, not a try-on." : "AI-generated try-on."}</p>
-              </div>
-            ))}
-          </div>
-          {agentLog.length > 0 && (
-            <div className="agentlog" aria-live="polite">
-              {agentLog.map((l, i) => <div key={i}>{l}</div>)}
-            </div>
-          )}
-        </section>
-      )}
+      <section className="step">
+        <div className="label">Step 02 · Batch upload, up to 20 items</div>
+        <div className="slot" onClick={() => batchInput.current?.click()} onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer.files); }}>
+          <b>Drop hanger / floor photos here, or tap to add</b>
+          <span>Preflight fixes size, format and rotation before any credit is spent. {items.length}/20 in batch.</span>
+        </div>
+        <input ref={batchInput} type="file" accept="image/*" multiple hidden onChange={(e) => e.target.files && addFiles(e.target.files)} />
+        <div className="row">
+          <button className="pill ghost" onClick={loadSamples}>Load 3 sample items</button>
+          {items.length > 0 && <button className="pill ghost" onClick={() => setItems([])}>Clear batch</button>}
+        </div>
 
-      {phase === "done" && analysis && (
-        <section className="step" id="model">
-          <div className="label">Step 04 — Your 3D model, constructed as SVG in your browser</div>
-          <div className="row" style={{ marginTop: 0, marginBottom: 14 }}>
-            <button className={`pill ${tab === "svg" ? "" : "ghost"}`} onClick={() => setTab("svg")}>SVG model</button>
-            <button className={`pill ${tab === "turn" ? "" : "ghost"}`} onClick={() => setTab("turn")}>Photo turntable</button>
-          </div>
-          {tab === "svg" ? (
-            <div className="modelgrid">
-              {analysis.likeness ? <LikenessModel a={analysis} /> : <Turntable views={views} />}
-              <aside className="readout">
-                <h3>Agent readout</h3>
-                <p className="note">{analysis.likeness
-                  ? "Your silhouette cut out by an ML segmentation model running in your browser, your face mapped, real cloth texture sampled. Nothing uploaded for this step."
-                  : "Segmentation could not isolate you in those photos, so no generic model is shown — use the photo turntable. Full-length photos with you fully in frame work best."}</p>
-                <div className="swatches">
-                  {analysis.palette.map((c) => <span key={c} title={c} style={{ background: c }} />)}
+        {items.map((item) => (
+          <article key={item.id} className="item">
+            <img className="item-img" src={item.original} alt={item.title || item.rawName} />
+            <div className="item-body">
+              <div className="row" style={{ marginTop: 0, justifyContent: "space-between" }}>
+                <b>{item.title || item.rawName}</b>
+                <span className={`badge ${item.status === "approved" ? "" : "demo"}`}>{item.status}</span>
+              </div>
+              {(item.fixes.length > 0 || item.warnings.length > 0) &&
+                <p className="note">{[...item.fixes.map((f) => `Fixed: ${f}`), ...item.warnings].join(" ")}</p>}
+              {item.rejectReason && <p className="err">{item.rejectReason}</p>}
+              {item.error && <p className="err">{item.error}</p>}
+              <div className="inputs">
+                <div className="field"><label>Title *</label><input value={item.title} placeholder="Vintage denim jacket"
+                  onChange={(e) => patch(item.id, { title: e.target.value })} /></div>
+                <div className="field"><label>Category</label>
+                  <select value={item.category} onChange={(e) => patch(item.id, { category: e.target.value as Category })}>
+                    {CATEGORIES.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}
+                  </select></div>
+                <div className="field"><label>Size on label</label><input value={item.size} placeholder="M / UK 12"
+                  onChange={(e) => patch(item.id, { size: e.target.value })} /></div>
+                <div className="field"><label>Condition</label>
+                  <select value={item.condition} onChange={(e) => patch(item.id, { condition: e.target.value })}>
+                    {["Like new", "Good", "Fair, flaws noted"].map((c) => <option key={c}>{c}</option>)}
+                  </select></div>
+                <div className="field"><label>Price</label><input value={item.price} placeholder="₦15,000"
+                  onChange={(e) => patch(item.id, { price: e.target.value })} /></div>
+                <div className="field"><label>Flaw note</label><input value={item.flaw} placeholder="Small fade on cuff"
+                  onChange={(e) => patch(item.id, { flaw: e.target.value })} /></div>
+                {(["chest", "length", "sleeve", "waist"] as const).map((k) => (
+                  <div className="field" key={k}><label>{k} (inches)</label>
+                    <input inputMode="decimal" value={item[k]} onChange={(e) => patch(item.id, { [k]: e.target.value })} /></div>
+                ))}
+              </div>
+
+              {item.preview && (item.status === "review" || item.status === "approved") && (
+                <div className="match">
+                  <figure><img src={item.original} alt="Real garment" /><figcaption>Real item. Judge colour and condition here.</figcaption></figure>
+                  <figure><img src={item.preview} alt="Listing preview" />
+                    <figcaption>{item.previewKind === "ai"
+                      ? "Styled preview on our store model (AI-generated)."
+                      : "Demo preview, not an AI try-on. Real generation puts it on your mannequin."}</figcaption></figure>
                 </div>
-                <dl>
-                  <div><dt>Cloth palette</dt><dd>{analysis.palette.join(" · ")}</dd></div>
-                  <div><dt>Skin / hair</dt><dd><i style={{ background: analysis.skin }} /> {analysis.skin} · <i style={{ background: analysis.hair }} /> {analysis.hair}</dd></div>
-                  <div><dt>Proportions</dt><dd>shoulder {(analysis.shoulder * 100).toFixed(0)} · waist {(analysis.waist * 100).toFixed(0)} · hip {(analysis.hip * 100).toFixed(0)} per 100 height</dd></div>
-                  <div><dt>Garment read</dt><dd>{analysis.hem} hem, {analysis.sleeves} sleeves</dd></div>
-                </dl>
-              </aside>
+              )}
+              {item.status === "review" && (
+                <>
+                  <p className="note">Match check: does the preview match the real garment&apos;s colour, pattern, length and neckline?</p>
+                  <div className="row">
+                    <button className="pill" onClick={() => { patch(item.id, { status: "approved" }); say(`${item.title}: pack approved.`); }}>Approve pack ↗</button>
+                    <button className="pill ghost" disabled={running} onClick={() => generateOne(item, true)}>Regenerate once</button>
+                    <button className="pill ghost" onClick={() => patch(item.id, { status: "dropped", preview: undefined })}>Drop preview, keep real pack</button>
+                  </div>
+                </>
+              )}
+              {(item.status === "approved" || item.status === "dropped") && (
+                <div className="pack">
+                  <div className="pack-imgs">
+                    {item.preview && <img src={item.preview} alt="Preview" />}
+                    <img src={item.original} alt="Real item" />
+                    <img src={measurementsCard(item)} alt="Measurements card" />
+                  </div>
+                  <pre className="sheet">{captionFor(item, shopName)}</pre>
+                  <div className="row">
+                    <button className="pill" onClick={async () => {
+                      await navigator.clipboard.writeText(captionFor(item, shopName));
+                      setCopied(item.id); setTimeout(() => setCopied(""), 2000);
+                    }}>{copied === item.id ? "Caption copied ✓" : "Copy caption ↗"}</button>
+                    <button className="pill ghost" onClick={() => exportPack(item, "instagram")}>Instagram 4:5</button>
+                    <button className="pill ghost" onClick={() => exportPack(item, "whatsapp")}>WhatsApp 9:16</button>
+                    <button className="pill ghost" onClick={() => exportPack(item, "square")}>Square 1:1</button>
+                  </div>
+                </div>
+              )}
+              <div className="row">
+                <button className="pill ghost" onClick={() => setItems((xs) => xs.filter((x) => x.id !== item.id))}>Remove item</button>
+              </div>
             </div>
-          ) : <Turntable views={views} />}
-          <details className="glb">
-            <summary>Optional: photoreal GLB attempt (free GPU queue, may be slow)</summary>
-            <div className="row">
-              <button className="pill ghost" onClick={runGlb}>Try GLB generation ↗</button>
-              {glbNote && <span className="note">{glbNote}</span>}
-            </div>
-            {glbUrl && <div style={{ marginTop: 14 }}><ModelViewer src={glbUrl} /></div>}
-          </details>
-        </section>
-      )}
+          </article>
+        ))}
+      </section>
+
+      <section className="step" id="generate">
+        <div className="label">Step 03 · Generate packs</div>
+        <div className="card" style={{ cursor: "default" }}>
+          <h3>{realEnabled ? "Real Clothsy generation" : "Demo mode (default)"}</h3>
+          <p>{realEnabled
+            ? "Clothsy AI puts each garment on your mannequin. 1 credit per finished item, failed items refunded."
+            : "Packs are assembled with a clearly labelled demo preview. No credits are spent. Turn on real generation only when you mean it."}</p>
+          <p className="note">Deployment check: {clothsyReady === null ? "checking…" : clothsyReady ? "Clothsy key configured." : "no Clothsy key on this deployment, demo only."}</p>
+          <label className="consent">
+            <input type="checkbox" checked={realEnabled} disabled={!clothsyReady}
+              onChange={(e) => { setRealEnabled(e.target.checked); setRealConfirm(false); }} />
+            <span>Enable real Clothsy generation for this batch</span>
+          </label>
+          {realEnabled && (
+            <label className="consent">
+              <input type="checkbox" checked={realConfirm} onChange={(e) => setRealConfirm(e.target.checked)} />
+              <span>I understand this spends 1 credit per finished item ({readyCount} item{readyCount === 1 ? "" : "s"} queued),
+              and my own consented mannequin photo will be processed.</span>
+            </label>
+          )}
+          <div className="row">
+            <button className="pill" disabled={running || readyCount === 0} onClick={generateAll}>
+              {running ? "Generating…" : `Generate ${readyCount} pack${readyCount === 1 ? "" : "s"} ↗`}
+            </button>
+            <span className="note">{approved.length} approved · {items.length} in batch</span>
+          </div>
+          {log.length > 0 && <div className="agentlog">{log.map((l, i) => <div key={i}>› {l}</div>)}</div>}
+        </div>
+        {error && <p className="err">{error}</p>}
+      </section>
 
       <section className="step">
-        <div className="label">Step 05 — Measurements for the tailor (optional)</div>
-        <div className="inputs">
-          {(["height", "chest", "waist"] as const).map((k) => (
-            <div className="field" key={k}>
-              <label htmlFor={k}>{k} (cm)</label>
-              <input id={k} inputMode="decimal" placeholder="—" value={measure[k]} onChange={(e) => setMeasure({ ...measure, [k]: e.target.value.replace(/[^0-9.]/g, "") })} />
-            </div>
-          ))}
-        </div>
-        {size && <p className="note" style={{ marginTop: 12 }}>Suggested size from chest: <b>{size}</b>. Final cut stays with your tailor.</p>}
-        <div className="sheet">{sheet}</div>
-        <div className="row">
-          <button className="pill ghost" onClick={async () => { await navigator.clipboard.writeText(sheet); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
-            {copied ? "Copied" : "Copy tailor sheet"} ↗
-          </button>
-        </div>
+        <div className="label">The honesty rule</div>
+        <p className="lede" style={{ fontSize: 16 }}>
+          The preview shows drape and proportion. It is never evidence of condition, exact colour, or fit.
+          Colour comes from the real photo, condition from the flaw note, fit from measurements. Every pack says so.
+          That is what stops &quot;not as described&quot; disputes, and it is why buyers trust the next listing too.
+        </p>
+        <p className="note">
+          Channel note: Instagram and WhatsApp packs are ready now. Marketplace packs keep the real photo first
+          with a labelled preview, and some marketplaces do not allow AI listing images at all, so check the
+          current rules of the app you list on.
+        </p>
       </section>
 
       <footer>
-        AsoFit for HackTheFashion. Your cloth and photos are sent only for the try-on step you start, after your consent. The agent analysis and SVG construction happen in your browser. AI-generated try-on images are labelled on screen; demo mode never presents samples as your result.
+        {PRODUCT_NAME} · {PRODUCT_TAGLINE} One-of-one inventory, listed at brand speed.
+        AI previews are labelled on the image and in the caption. Demo previews are labelled as demo.
       </footer>
     </main>
   );
